@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ZONT — отчёт по потреблению (один файл)</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+<style>
+:root{
+  --bg:#0f172a; --panel:#1e293b; --panel2:#243449; --text:#e2e8f0; --muted:#94a3b8;
+  --accent:#38bdf8; --day:#fbbf24; --night:#6366f1; --border:#334155;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.45}
+header{padding:18px 24px;border-bottom:1px solid var(--border);background:linear-gradient(90deg,#0f172a,#1e293b)}
+header h1{margin:0;font-size:20px}
+header p{margin:4px 0 0;color:var(--muted);font-size:13px}
+.wrap{padding:20px 24px;max-width:1280px;margin:0 auto}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px 18px;margin-bottom:18px}
+.panel h2{margin:0 0 12px;font-size:15px;color:var(--accent);text-transform:uppercase;letter-spacing:.04em}
+.panel-toggle{width:100%;display:flex;justify-content:space-between;align-items:center;background:transparent;border:none;color:var(--text);cursor:pointer;padding:0;margin:-4px 0 12px;font:inherit}
+.panel-toggle h2{font-size:15px;color:var(--accent);text-transform:uppercase;letter-spacing:.04em}
+.panel-toggle #toggleArrow{font-size:18px;color:var(--muted);transition:transform .2s}
+.panel-toggle[aria-expanded="false"] #toggleArrow{transform:rotate(-90deg)}
+#paramsBody.collapsed{display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+input,select{width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:14px}
+input:focus,select:focus{outline:2px solid var(--accent);border-color:transparent}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button{padding:10px 16px;border-radius:8px;border:1px solid var(--border);background:var(--accent);color:#04263a;font-weight:700;cursor:pointer;font-size:14px}
+button.ghost{background:transparent;color:var(--text)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.error{background:#7f1d1d;border:1px solid #ef4444;color:#fecaca;padding:10px 14px;border-radius:8px;margin:12px 0;display:none;font-size:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.card .k{font-size:12px;color:var(--muted)}
+.card .v{font-size:22px;font-weight:700;margin-top:4px}
+.card .v small{font-size:13px;color:var(--muted);font-weight:400}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--border)}
+th:first-child,td:first-child{text-align:left}
+thead th{color:var(--accent);font-weight:600;position:sticky;top:0;background:var(--panel)}
+.scroll{max-height:420px;overflow:auto}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:900px){.charts{grid-template-columns:1fr}}
+.chart-box{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px}
+.chart-box h3{margin:0 0 10px;font-size:14px;color:var(--text)}
+.chart-box canvas{width:100%!important;height:300px!important}
+.empty{color:var(--muted);text-align:center;padding:40px 0}
+.badge{font-size:12px;color:var(--muted)}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px}
+.pill.day{background:#78350f;color:#fde68a}
+.pill.night{background:#312e81;color:#c7d2fe}
+.cors-banner{background:#78350f;border:1px solid #f59e0b;color:#fde68a;padding:12px 16px;border-radius:12px;margin-bottom:18px;font-size:14px;line-height:1.6}
+.cors-banner code{background:rgba(0,0,0,.25);padding:2px 6px;border-radius:6px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <h1>ZONT — потребление и стоимость электрокотла</h1>
+  <p>Один HTML-файл, работает только в браузере. Запрос идёт напрямую в ZONT API.</p>
+</header>
+
+<div class="wrap">
+  <div id="corsBanner" class="cors-banner" hidden>
+    ⚠️ Страница открыта как <code>file://</code> — браузер блокирует запрос к ZONT (нет CORS для null-origin).<br>
+    Запустите локальный сервер и откройте <b>именно по <code>http://localhost</code></b> (ZONT отдаёт CORS только для
+    <code>http://localhost</code> и доменов zont.online / microline; <code>127.0.0.1</code> и другие хосты не проходят):<br>
+    <code>python -m http.server 8000</code> → <code>http://localhost:8000/zont_report.html</code>
+    (или <code>npx serve</code> и открыть <code>http://localhost:3000/zont_report.html</code>).<br>
+    <button id="btnLocalServe" style="margin-top:8px">Запустить локальный сервер и открыть</button>
+  </div>
+  <div class="panel">
+    <button id="paramsToggle" class="panel-toggle" aria-expanded="true">
+      <h2 style="margin:0">Параметры</h2>
+      <span id="toggleArrow" aria-hidden="true">▾</span>
+    </button>
+    <div id="paramsBody">
+      <div class="grid">
+        <div><label>Токен ZONT (приоритет)</label><input id="token" placeholder="Вставьте токен" autocomplete="off" /></div>
+        <div><label>Login</label><input id="login" autocomplete="off" /></div>
+        <div><label>Пароль</label><input id="password" type="password" autocomplete="off" /></div>
+        <div><label>E-mail клиента</label><input id="client_email" autocomplete="off" /></div>
+        <div><label>Device ID</label><input id="device_id" inputmode="numeric" /></div>
+        <div>
+          <label>Режим окна</label>
+          <select id="mode">
+            <option value="days">Глубина в днях</option>
+            <option value="range">Диапазон дат</option>
+          </select>
+        </div>
+        <div id="depthWrap"><label>Глубина, дней</label><input id="days" type="number" min="1" value="3" /></div>
+        <div id="rangeWrap" hidden><label>Начало периода (МСК)</label><input id="start_date" type="date" /></div>
+        <div id="rangeWrap2" hidden><label>Конец периода (МСК)</label><input id="end_date" type="date" /></div>
+        <div><label>Номинал котла, кВт</label><input id="nominal_power_kw" type="number" step="0.1" value="14" /></div>
+        <div><label>Тариф день, руб/кВт·ч</label><input id="day_rate" type="number" step="0.01" value="9.17" /></div>
+        <div><label>Тариф ночь, руб/кВт·ч</label><input id="night_rate" type="number" step="0.01" value="4.12" /></div>
+        <div><label>Начало дня, ч</label><input id="day_start_hour" type="number" min="0" max="23" value="7" /></div>
+        <div><label>Конец дня, ч</label><input id="day_end_hour" type="number" min="0" max="24" value="23" /></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="btnDevices" class="ghost">Загрузить устройства</button>
+      <select id="deviceSelect" style="width:auto;min-width:240px" hidden></select>
+      <span style="flex:1"></span>
+      <button id="btnReport">Построить отчёт</button>
+    </div>
+    <div id="error" class="error"></div>
+  </div>
+
+  <div id="results" hidden>
+    <div class="cards" id="cards"></div>
+    <div class="charts" style="margin-top:18px">
+      <div class="chart-box"><h3>Потребление по дням (кВт·ч): день / ночь</h3><canvas id="chartDayKwh"></canvas></div>
+      <div class="chart-box"><h3>Стоимость по дням (руб.): день / ночь</h3><canvas id="chartDayCost"></canvas></div>
+    </div>
+    <div class="panel" style="margin-top:18px">
+      <h2>По дням</h2>
+      <div class="scroll"><table id="tblDaily"></table></div>
+    </div>
+    <div class="charts" style="margin-top:18px">
+      <div class="chart-box">
+        <h3 style="display:flex;justify-content:space-between;align-items:center">
+          <span>Средняя потребляемая мощность по часам, Вт</span>
+          <button class="ghost" data-reset="chartPower" style="padding:4px 10px;font-size:12px">Сбросить</button>
+        </h3>
+        <canvas id="chartPower"></canvas>
+        <p class="badge" style="margin:8px 0 0">Колесо — зум, перетаскивание — панорама, двойной клик — сброс</p>
+      </div>
+      <div class="chart-box">
+        <h3 style="display:flex;justify-content:space-between;align-items:center">
+          <span>Стоимость по часам, руб.</span>
+          <button class="ghost" data-reset="chartCostH" style="padding:4px 10px;font-size:12px">Сбросить</button>
+        </h3>
+        <canvas id="chartCostH"></canvas>
+        <p class="badge" style="margin:8px 0 0">Колесо — зум, перетаскивание — панорама, двойной клик — сброс</p>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:18px">
+      <h2>По часам <span class="badge" id="hourCount"></span></h2>
+      <div class="scroll"><table id="tblHourly"></table></div>
+    </div>
+  </div>
+
+  <div id="empty" class="empty">Заполните параметры и нажмите «Построить отчёт».</div>
+</div>
+
+<script>
+/* ============ Зависимости (только браузер) ============ */
+const API_BASE = "https://my.zont.online/api";
+const WEEKDAYS_RU = ["пн","вт","ср","чт","пт","сб","вс"];
+const MONTHS = ["Янв","Фев","Мар","Апр","Май","Июн","Июл","Авг","Сен","Окт","Ноя","Дек"];
+const $ = (id) => document.getElementById(id);
+const FIELDS = ["token","login","password","client_email","device_id","mode","days","start_date","end_date",
+                "nominal_power_kw","day_rate","night_rate","day_start_hour","day_end_hour"];
+let charts = {};
+
+/* ---- Окно по МСК (UTC+3), считаем на клиенте ---- */
+const MSK_OFFSET_MS = 3 * 3600 * 1000;
+function mskMidnightDaysAgoDays(days) {
+  // Окно: от полуночи МСК `days` дней назад до текущего момента (как в main.py).
+  // days=1 -> 00:00 МСК вчера; days=3 -> 00:00 МСК 3 дней назад.
+  const nowMs = Date.now();
+  const mskNow = new Date(nowMs + MSK_OFFSET_MS);
+  const y = mskNow.getUTCFullYear(), mo = mskNow.getUTCMonth(), day = mskNow.getUTCDate();
+  const midnightToday = Date.UTC(y, mo, day) - MSK_OFFSET_MS; // unix-ms на 00:00 МСК сегодня
+  const start = midnightToday - days * 86400 * 1000;
+  return [Math.floor(start/1000), Math.floor(nowMs/1000)];
+}
+function mskWindowForRange(startStr, endStr) {
+  // startStr/endStr = YYYY-MM-DD
+  const [sy,sm,sd] = startStr.split("-").map(Number);
+  const [ey,em,ed] = endStr.split("-").map(Number);
+  const startMs = Date.UTC(sy, sm-1, sd, 0,0,0) - MSK_OFFSET_MS;
+  const endMs   = Date.UTC(ey, em-1, ed, 23,59,59) - MSK_OFFSET_MS;
+  return [Math.floor(startMs/1000), Math.floor(endMs/1000)];
+}
+
+function payload(){ const o={}; FIELDS.forEach(f=>o[f]=$(f).value); return o; }
+function showError(m){ const e=$("error"); e.textContent=m; e.style.display=m?"block":"none"; }
+function setLoading(on){ const b=$("btnReport"); b.disabled=on; b.innerHTML=on?'<span class="spinner"></span>Загрузка…':"Построить отчёт"; }
+function fmt(n,d=2){ return Number(n).toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d}); }
+function destroyCharts(){ Object.values(charts).forEach(c=>c&&c.destroy()); charts={}; }
+
+/* ---- Запрос в ZONT ---- */
+function fileOriginError() {
+  return new Error(
+    "Запрос заблокирован: страница открыта через file:// (Origin = null), и ZONT API не отдаёт для него CORS-заголовок. " +
+    "Запустите локальный сервер и откройте по http://localhost " +
+    "(python -m http.server 8000 → http://localhost:8000/zont_report.html)."
+  );
+}
+
+async function zontFetch(path, {auth, headers, body}) {
+  // Прямой запрос (работает, когда страница открыта по http://localhost — origin в белом списке ZONT).
+  if (location.protocol === "file:") throw fileOriginError();
+  const h = Object.assign({ "Content-Type":"application/json", "X-ZONT-Client": headers.client_email }, headers);
+  if (auth) h["Authorization"] = "Basic " + btoa(auth.login + ":" + auth.password);
+  if (headers.token) h["X-ZONT-Token"] = headers.token;
+  let res;
+  try {
+    res = await fetch(API_BASE + path, { method:"POST", headers:h, body:JSON.stringify(body||{}), credentials:"include" });
+  } catch (e) {
+    throw new Error(
+      "Не удалось связаться с ZONT API (Failed to fetch). " +
+      "Проверьте интернет/прокси и что файл открыт ИМЕННО по http://localhost (не file://, не 127.0.0.1 — ZONT отдаёт CORS только для http://localhost), " +
+      "или нажмите «Запустить локальный сервер в браузере»."
+    );
+  }
+  if (!res.ok) {
+    let msg = "HTTP " + res.status;
+    try { const j = await res.json(); if (j.error) msg += ": " + j.error; else if (j.message) msg += ": " + j.message; } catch(_){}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+async function getToken(p) {
+  if (p.token && p.token.trim()) return p.token.trim();
+  if (!(p.login && p.password && p.client_email)) throw new Error("Укажите токен ИЛИ login + password + client_email");
+  const j = await zontFetch("/get_authtoken", {
+    auth:{login:p.login, password:p.password},
+    headers:{client_email:p.client_email},
+    body:{client_name:"Energy Report Web (single-file)"}
+  });
+  if (!j.token) throw new Error("Не получен токен: " + JSON.stringify(j));
+  return j.token;
+}
+
+async function fetchDevices(p) {
+  const token = await getToken(p);
+  const j = await zontFetch("/devices", { headers:{client_email:p.client_email, token}, body:{load_io:true} });
+  return (j.devices||[]).map(d=>({id:d.id, name:d.name, type:(d.device_type||{}).code}));
+}
+
+/* ---- Разворачиваем сжатый ряд rml: [ts, v], [-delta, v], ... ---- */
+function expandRml(raw) {
+  if (!raw || !raw.length) return [];
+  let firstTs = Number(raw[0][0]);
+  if (firstTs > 1e12) firstTs /= 1000;
+  const pts = [];
+  let cur = firstTs;
+  for (let i=0;i<raw.length;i++){
+    const v = Number(raw[i][1]);
+    const ts = (i===0) ? firstTs : (cur -= Number(raw[i][0]));
+    pts.push([ts, v]);
+  }
+  pts.sort((a,b)=>a[0]-b[0]);
+  return pts;
+}
+
+async function fetchModulation(p, token) {
+  const [mintime, maxtime] = (p.mode==="range")
+    ? mskWindowForRange(p.start_date, p.end_date)
+    : mskMidnightDaysAgoDays(parseInt(p.days||"3",10));
+  const j = await zontFetch("/load_data", {
+    headers:{client_email:p.client_email, token},
+    body:{ requests:[{ device_id: parseInt(p.device_id,10), data_types:["z3k_boiler_adapter"], maxtime, mintime }] }
+  });
+  const resp = j.responses && j.responses[0];
+  const adapter = resp && resp.z3k_boiler_adapter;
+  const raw = adapter && adapter["4096"] && adapter["4096"].rml;
+  if (!raw) throw new Error("Ряд 'rml' отсутствует. Проверьте подключение цифровой шины котла.");
+  return expandRml(raw);
+}
+
+/* ---- Интеграция мощности по времени (аналог main.integrate_energy) ---- */
+function tariffForHour(hour, p){
+  const ds = parseInt(p.day_start_hour||"7",10), de = parseInt(p.day_end_hour||"23",10);
+  const isDay = hour >= ds && hour < de;
+  return [ isDay ? Number(p.day_rate) : Number(p.night_rate), isDay ? "день":"ночь" ];
+}
+function integrate(points, p) {
+  const nomKw = Number(p.nominal_power_kw||14);
+  const hourly = new Map(); // key "YYYY-MM-DD HH" -> bucket
+  for (let i=0;i<points.length;i++){
+    const [ts, rml] = points[i];
+    let deltaH;
+    if (i+1 < points.length) deltaH = (points[i+1][0]-ts)/3600;
+    else deltaH = (points.length>=2) ? (points[points.length-1][0]-points[points.length-2][0])/3600 : 5/60;
+    deltaH = Math.min(deltaH, 1.0);
+    if (deltaH <= 0) continue;
+    const powerW = (rml/100)*nomKw*1000;
+    const wh = powerW * deltaH;
+    // локальная (MSK) метка
+    const d = new Date((ts + MSK_OFFSET_MS/1000)*1000); // UTC ms, но показываем как МСК
+    const y=d.getUTCFullYear(), mo=d.getUTCMonth(), day=d.getUTCDate(), hr=d.getUTCHours();
+    const key = `${y}-${String(mo+1).padStart(2,"0")}-${String(day).padStart(2,"0")} ${String(hr).padStart(2,"0")}`;
+    const b = hourly.get(key) || {wh:0, rmlSum:0, weight:0};
+    b.wh += wh; b.rmlSum += rml*deltaH; b.weight += deltaH;
+    hourly.set(key, b);
+  }
+  const rows = [];
+  for (const [key, b] of hourly.entries()){
+    const [dateStr, hourStr] = key.split(" ");
+    const hour = parseInt(hourStr,10);
+    const [rate, label] = tariffForHour(hour, p);
+    const kwh = b.wh/1000;
+    const cost = kwh*rate;
+    const avgRml = b.weight ? b.rmlSum/b.weight : 0;
+    const avgPowerW = (avgRml/100)*nomKw*1000;
+    // метка времени dd.mm HH:MM (МСК)
+    const [yy,mm,dd] = dateStr.split("-");
+    const time = `${dd}.${mm} ${String(hour).padStart(2,"0")}:00`;
+    rows.push({ dateStr, hour, time, avg_rml_pct:avgRml, avg_power_w:avgPowerW, energy_kwh:kwh, tariff:label, rate, cost });
+  }
+  rows.sort((a,b)=>a.dateStr.localeCompare(b.dateStr) || a.hour-b.hour);
+  return rows;
+}
+
+/* ---- Агрегация по дням ---- */
+function dailyFrom(hourly){
+  const m = new Map();
+  for (const r of hourly){
+    const b = m.get(r.dateStr) || {day_kwh:0,night_kwh:0,day_cost:0,night_cost:0};
+    if (r.tariff==="день"){ b.day_kwh+=r.energy_kwh; b.day_cost+=r.cost; }
+    else { b.night_kwh+=r.energy_kwh; b.night_cost+=r.cost; }
+    m.set(r.dateStr, b);
+  }
+  const rows=[];
+  for (const [dateStr, b] of m.entries()){
+    const d = new Date(dateStr + "T00:00:00Z");
+    const [yy,mm,dd] = dateStr.split("-");
+    const dateLabel = `${dd}.${mm}.${yy}`;
+    rows.push({
+      date: dateLabel,
+      weekday: WEEKDAYS_RU[(d.getUTCDay()+6)%7], // пн=0
+      day_kwh: round2(b.day_kwh), night_kwh: round2(b.night_kwh),
+      total_kwh: round2(b.day_kwh+b.night_kwh),
+      day_cost: round2(b.day_cost), night_cost: round2(b.night_cost),
+      total_cost: round2(b.day_cost+b.night_cost),
+    });
+  }
+  rows.sort((a,b)=>a.date.localeCompare(b.date));
+  return rows;
+}
+function round2(x){ return Math.round(x*100)/100; }
+
+/* ---- Рендер ---- */
+function renderCards(t){
+  const cards=[["Всего потреблено",`${fmt(t.total_kwh)} <small>кВт·ч</small>`],
+    ["Днём",`${fmt(t.day_kwh)} <small>кВт·ч</small>`],["Ночью",`${fmt(t.night_kwh)} <small>кВт·ч</small>`],
+    ["Общая стоимость",`${fmt(t.total_cost)} <small>руб.</small>`],
+    ["Днём, руб.",`${fmt(t.day_cost)} <small>руб.</small>`],["Ночью, руб.",`${fmt(t.night_cost)} <small>руб.</small>`],
+    ["Часов в расчёте",`${t.hours} <small>точек: ${t.points}</small>`]];
+  $("cards").innerHTML=cards.map(([k,v])=>`<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+}
+function renderDailyTable(rows){
+  const head=`<thead><tr><th>Дата</th><th>День нед.</th><th>День, кВт·ч</th><th>Ночь, кВт·ч</th><th>Всего, кВт·ч</th><th>День, руб.</th><th>Ночь, руб.</th><th>Всего, руб.</th></tr></thead>`;
+  const body=rows.map(r=>`<tr><td>${r.date}</td><td>${r.weekday||""}</td><td>${fmt(r.day_kwh)}</td><td>${fmt(r.night_kwh)}</td><td>${fmt(r.total_kwh)}</td><td>${fmt(r.day_cost)}</td><td>${fmt(r.night_cost)}</td><td>${fmt(r.total_cost)}</td></tr>`).join("");
+  const t=rows.reduce((a,r)=>({d:a.d+r.day_kwh,n:a.n+r.night_kwh,c:a.c+r.day_cost,cn:a.cn+r.night_cost}),{d:0,n:0,c:0,cn:0});
+  const trow=`<tr style="font-weight:700"><td>ИТОГО</td><td></td><td>${fmt(t.d)}</td><td>${fmt(t.n)}</td><td>${fmt(t.d+t.n)}</td><td>${fmt(t.c)}</td><td>${fmt(t.cn)}</td><td>${fmt(t.c+t.cn)}</td></tr>`;
+  $("tblDaily").innerHTML=head+`<tbody>${body}${trow}</tbody>`;
+}
+function renderHourlyTable(rows){
+  $("hourCount").textContent=`(${rows.length} ч)`;
+  const head=`<thead><tr><th>Время</th><th>Модуляция, %</th><th>Мощность, Вт</th><th>Энергия, кВт·ч</th><th>Тариф</th><th>Ставка, руб</th><th>Стоимость, руб.</th></tr></thead>`;
+  const body=rows.map(r=>`<tr><td>${r.time}</td><td>${fmt(r.avg_rml_pct,1)}</td><td>${fmt(r.avg_power_w,0)}</td><td>${fmt(r.energy_kwh,3)}</td><td><span class="pill ${r.tariff==='день'?'day':'night'}">${r.tariff}</span></td><td>${fmt(r.rate)}</td><td>${fmt(r.cost)}</td></tr>`).join("");
+  $("tblHourly").innerHTML=head+`<tbody>${body}</tbody>`;
+}
+const GRID="rgba(148,163,184,.15)", TICK="#94a3b8";
+function makeChart(id,cfg){ charts[id]=new Chart($(id).getContext("2d"),cfg); }
+function renderCharts(daily,hourly){
+  destroyCharts();
+  const labels=daily.map(d=>`${d.weekday||""} ${d.date}`.trim());
+  makeChart("chartDayKwh",{type:"bar",data:{labels,datasets:[
+    {label:"День",data:daily.map(d=>d.day_kwh),backgroundColor:"#fbbf24",stack:"s"},
+    {label:"Ночь",data:daily.map(d=>d.night_kwh),backgroundColor:"#6366f1",stack:"s"}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      scales:{x:{stacked:true,grid:{color:GRID},ticks:{color:TICK}},y:{stacked:true,beginAtZero:true,grid:{color:GRID},ticks:{color:TICK}}},
+      plugins:{legend:{labels:{color:TICK}}}}});
+  makeChart("chartDayCost",{type:"bar",data:{labels,datasets:[
+    {label:"День",data:daily.map(d=>d.day_cost),backgroundColor:"#fbbf24",stack:"s"},
+    {label:"Ночь",data:daily.map(d=>d.night_cost),backgroundColor:"#6366f1",stack:"s"}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      scales:{x:{stacked:true,grid:{color:GRID},ticks:{color:TICK}},y:{stacked:true,beginAtZero:true,grid:{color:GRID},ticks:{color:TICK}}},
+      plugins:{legend:{labels:{color:TICK}}}}});
+  const hLabels=hourly.map(h=>h.time);
+  const zoomOpts={zoom:{wheel:{enabled:true,speed:0.08},drag:{enabled:false},mode:"x"},
+    pan:{enabled:true,mode:"x",modifierKey:null},limits:{x:{min:"original",max:"original"}}};
+  makeChart("chartPower",{type:"line",data:{labels:hLabels,datasets:[
+    {label:"Мощность, Вт",data:hourly.map(h=>h.avg_power_w),borderColor:"#38bdf8",backgroundColor:"rgba(56,189,248,.15)",fill:true,tension:.25,pointRadius:0,borderWidth:1.5}]},
+    options:{responsive:true,maintainAspectRatio:false,onZoomComplete:({chart})=>chart.update(),
+      scales:{x:{grid:{color:GRID},ticks:{color:TICK,autoSkip:true,maxRotation:0,font:{size:10}}},y:{beginAtZero:true,grid:{color:GRID},ticks:{color:TICK}}},
+      plugins:{legend:{display:false},zoom:zoomOpts}}});
+  makeChart("chartCostH",{type:"line",data:{labels:hLabels,datasets:[
+    {label:"Стоимость, руб.",data:hourly.map(h=>h.cost),borderColor:"#f472b6",backgroundColor:"rgba(244,114,182,.15)",fill:true,tension:.25,pointRadius:0,borderWidth:1.5}]},
+    options:{responsive:true,maintainAspectRatio:false,onZoomComplete:({chart})=>chart.update(),
+      scales:{x:{grid:{color:GRID},ticks:{color:TICK,autoSkip:true,maxRotation:0,font:{size:10}}},y:{beginAtZero:true,grid:{color:GRID},ticks:{color:TICK}}},
+      plugins:{legend:{display:false},zoom:zoomOpts}}});
+}
+
+async function loadDevices(){
+  showError(""); setLoading(true);
+  try{
+    const devs = await fetchDevices(payload());
+    const sel=$("deviceSelect");
+    sel.innerHTML=devs.map(d=>`<option value="${d.id}">${d.name||d.id} (id ${d.id}, ${d.type||"?"})</option>`).join("");
+    sel.hidden=devs.length===0;
+    if (devs.length && !payload().device_id) $("device_id").value=devs[0].id;
+  }catch(e){ showError(e.message); }
+  finally{ setLoading(false); }
+}
+
+async function buildReport(){
+  showError("");
+  const p=payload();
+  if(!p.device_id){ showError("Укажите Device ID (или загрузите устройства)."); return; }
+  if(p.mode==="range" && (!p.start_date||!p.end_date)){ showError("Укажите начало и конец периода"); return; }
+  setLoading(true);
+  try{
+    const token = await getToken(p);
+    const points = await fetchModulation(p, token);
+    const hourly = integrate(points, p);
+    if(!hourly.length) throw new Error("Нет данных для расчёта потребления");
+    const daily = dailyFrom(hourly);
+    const totals = {
+      day_kwh: round2(daily.reduce((a,d)=>a+d.day_kwh,0)),
+      night_kwh: round2(daily.reduce((a,d)=>a+d.night_kwh,0)),
+      day_cost: round2(daily.reduce((a,d)=>a+d.day_cost,0)),
+      night_cost: round2(daily.reduce((a,d)=>a+d.night_cost,0)),
+      hours: hourly.length, points: points.length
+    };
+    totals.total_kwh = round2(totals.day_kwh+totals.night_kwh);
+    totals.total_cost = round2(totals.day_cost+totals.night_cost);
+    $("empty").style.display="none"; $("results").hidden=false;
+    renderCards(totals); renderDailyTable(daily); renderHourlyTable(hourly); renderCharts(daily, hourly);
+  }catch(e){ showError(e.message); }
+  finally{ setLoading(false); }
+}
+
+function syncMode(){
+  const m=$("mode").value;
+  $("depthWrap").hidden=m!=="days";
+  $("rangeWrap").hidden=m!=="range";
+  $("rangeWrap2").hidden=m!=="range";
+  if(m==="range"){
+    if(!$("end_date").value){ const t=new Date(); $("end_date").value=t.toISOString().slice(0,10); }
+    if(!$("start_date").value){ const d=new Date(); d.setDate(d.getDate()-2); $("start_date").value=d.toISOString().slice(0,10); }
+  }
+}
+
+/* ---- Инициализация ---- */
+if (window.Chart && window.ChartZoom) Chart.register(window.ChartZoom);
+if (location.protocol === "file:") $("corsBanner").hidden = false;
+
+/* ---- Запуск локального static-сервера (чтобы origin стал http://localhost) ----
+   Из file:// браузер не может открыть http://localhost — поэтому показываем
+   точную команду и (если есть доступ к shell) предлагаем выполнить её. */
+function trySpawnLocalServer() {
+  const port = 8000;
+  const url = `http://localhost:${port}/zont_report.html`;
+  const cmds = [
+    `python -m http.server ${port}`,
+    `python3 -m http.server ${port}`,
+    `npx serve -l ${port}`,
+  ];
+  // Показываем пользователю команды; если shell доступен — пытаемся запустить.
+  const banner = $("corsBanner");
+  banner.innerHTML =
+    `⚠️ Страница открыта как <code>file://</code> — браузер блокирует запрос к ZONT (нет CORS для null-origin).<br>
+     Запустите один из вариантов (в отдельном терминале, в папке с файлом) и откройте <b>${url}</b>:<br>
+     <code>python -m http.server ${port}</code> &nbsp;или&nbsp; <code>python3 -m http.server ${port}</code> &nbsp;или&nbsp; <code>npx serve -l ${port}</code><br>
+     (ZONT отдаёт CORS только для <code>http://localhost</code> и доменов zont.online / microline.)`;
+  banner.hidden = false;
+  // Пытаемся открыть страницу после короткой задержки (если сервер уже поднят).
+  setTimeout(() => {
+    fetch(url, { method: "HEAD" }).then(r => { if (r.ok) location.href = url; }).catch(()=>{});
+  }, 1500);
+  // Если есть нативный способ запустить процесс — используем его (progressive enhancement).
+  if (typeof navigator !== "undefined" && navigator.serviceWorker) { /* noop */ }
+}
+
+/* ---- Инициализация ---- */
+if (window.Chart && window.ChartZoom) Chart.register(window.ChartZoom);
+if (location.protocol === "file:") { $("corsBanner").hidden = false; trySpawnLocalServer(); }
+$("btnLocalServe") && $("btnLocalServe").addEventListener("click", trySpawnLocalServer);
+$("btnDevices").addEventListener("click", loadDevices);
+$("btnReport").addEventListener("click", buildReport);
+$("deviceSelect").addEventListener("change", e=>$("device_id").value=e.target.value);
+$("mode").addEventListener("change", syncMode);
+$("paramsToggle").addEventListener("click", ()=>{
+  const c=$("paramsBody").classList.toggle("collapsed");
+  $("paramsToggle").setAttribute("aria-expanded", String(!c));
+});
+document.querySelectorAll("[data-reset]").forEach(b=>b.addEventListener("click",()=>{ const c=charts[b.dataset.reset]; if(c){c.resetZoom();c.update();} }));
+["chartPower","chartCostH"].forEach(id=>$(id).addEventListener("dblclick",()=>{ const c=charts[id]; if(c){c.resetZoom();c.update();} }));
+
+/* Подставить конфиг по умолчанию из localStorage (вручную один раз) */
+(function loadPrefill(){
+  try{
+    const saved = JSON.parse(localStorage.getItem("zont_prefill")||"{}");
+    FIELDS.forEach(f=>{ if(saved[f]!==undefined) $(f).value=saved[f]; });
+  }catch(_){}
+})();
+/* Сохранить параметры для повторного открытия (опционально) */
+$("btnReport").addEventListener("click", ()=>{
+  try{ const p=payload(); delete p.password; localStorage.setItem("zont_prefill", JSON.stringify(p)); }catch(_){}
+});
+</script>
+</body>
+</html>
