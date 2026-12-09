@@ -69,10 +69,10 @@ thead th{color:var(--accent);font-weight:600;position:sticky;top:0;background:va
 <div class="wrap">
   <div id="corsBanner" class="cors-banner" hidden>
     ⚠️ Страница открыта как <code>file://</code> — браузер блокирует запрос к ZONT (нет CORS для null-origin).<br>
-    Запустите локальный сервер и откройте <b>именно по <code>http://localhost</code></b> (ZONT отдаёт CORS только для
-    <code>http://localhost</code> и доменов zont.online / microline; <code>127.0.0.1</code> и другие хосты не проходят):<br>
-    <code>python -m http.server 8000</code> → <code>http://localhost:8000/zont_report.html</code>
-    (или <code>npx serve</code> и открыть <code>http://localhost:3000/zont_report.html</code>).<br>
+    Вариант 1: запустите локальный сервер и откройте <b>именно <code>http://localhost</code></b>
+    (<code>python -m http.server 8000</code> → <code>http://localhost:8000/zont_report.html</code>).<br>
+    Вариант 2: укажите в поле «Сервер-прокси» адрес запущенного <code>app.py</code>
+    (<code>python app.py</code> → <code>http://127.0.0.1:5000</code>) — он будет проксировать запросы в ZONT.<br>
     <button id="btnLocalServe" style="margin-top:8px">Запустить локальный сервер и открыть</button>
   </div>
   <div class="panel">
@@ -93,6 +93,10 @@ thead th{color:var(--accent);font-weight:600;position:sticky;top:0;background:va
             <option value="days">Глубина в днях</option>
             <option value="range">Диапазон дат</option>
           </select>
+        </div>
+        <div>
+          <label>Сервер-прокси (если нет CORS)</label>
+          <input id="proxy_url" placeholder="https://ваш-сервер (app.py)" autocomplete="off" />
         </div>
         <div id="depthWrap"><label>Глубина, дней</label><input id="days" type="number" min="1" value="3" /></div>
         <div id="rangeWrap" hidden><label>Начало периода (МСК)</label><input id="start_date" type="date" /></div>
@@ -156,7 +160,7 @@ const API_BASE = "https://my.zont.online/api";
 const WEEKDAYS_RU = ["пн","вт","ср","чт","пт","сб","вс"];
 const MONTHS = ["Янв","Фев","Мар","Апр","Май","Июн","Июл","Авг","Сен","Окт","Ноя","Дек"];
 const $ = (id) => document.getElementById(id);
-const FIELDS = ["token","login","password","client_email","device_id","mode","days","start_date","end_date",
+  const FIELDS = ["token","login","password","client_email","device_id","proxy_url","mode","days","start_date","end_date",
                 "nominal_power_kw","day_rate","night_rate","day_start_hour","day_end_hour"];
 let charts = {};
 
@@ -187,18 +191,48 @@ function setLoading(on){ const b=$("btnReport"); b.disabled=on; b.innerHTML=on?'
 function fmt(n,d=2){ return Number(n).toLocaleString("ru-RU",{minimumFractionDigits:d,maximumFractionDigits:d}); }
 function destroyCharts(){ Object.values(charts).forEach(c=>c&&c.destroy()); charts={}; }
 
-/* ---- Запрос в ZONT ---- */
+/* ---- Запрос в ZONT ----
+   Прямой доступ к ZONT API работает только с origin из белого списка
+   (http://localhost, домены zont.online / microline). С file:// (null) или с
+   любого сайта (например, seug81.github.io) браузер блокирует запрос (CORS).
+   В этом случае запросы идут через серверный прокси app.py (/api/zont_proxy).
+   Адрес прокси задаётся полем «Сервер-прокси»; по умолчанию — origin страницы. */
+function proxyBase() {
+  const v = ($("proxy_url") && $("proxy_url").value || "").trim().replace(/\/+$/, "");
+  return v || location.origin;
+}
+function proxyEnabled() {
+  const v = ($("proxy_url") && $("proxy_url").value || "").trim();
+  if (v) return true;                       // явно задан прокси
+  if (location.protocol === "file:") return true; // null-origin -> нужен прокси
+  const h = location.hostname;
+  return !(h === "localhost" || h === "127.0.0.1"); // любой другой сайт -> прокси
+}
 function fileOriginError() {
   return new Error(
-    "Запрос заблокирован: страница открыта через file:// (Origin = null), и ZONT API не отдаёт для него CORS-заголовок. " +
-    "Запустите локальный сервер и откройте по http://localhost " +
-    "(python -m http.server 8000 → http://localhost:8000/zont_report.html)."
+    "Нельзя обратиться к ZONT напрямую: страница не на http://localhost (нет CORS). " +
+    "Укажите в поле «Сервер-прокси» адрес запущенного app.py (python app.py) или откройте http://localhost."
   );
 }
 
 async function zontFetch(path, {auth, headers, body}) {
-  // Прямой запрос (работает, когда страница открыта по http://localhost — origin в белом списке ZONT).
-  if (location.protocol === "file:") throw fileOriginError();
+  if (proxyEnabled()) {
+    const proxyUrl = proxyBase() + "/api/zont_proxy";
+    const res = await fetch(proxyUrl, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        path, body: body || {}, client_email: headers.client_email, token: headers.token,
+        auth: auth ? { login: auth.login, password: auth.password } : null
+      })
+    });
+    let j; try { j = await res.json(); } catch (_) {
+      throw new Error("Прокси недоступен (" + proxyUrl + ", HTTP " + res.status + "). " +
+        "Запустите app.py и укажите его адрес в поле «Сервер-прокси».");
+    }
+    if (!res.ok) throw new Error((j && (j.error || j.message)) ? (j.error || j.message) : ("Прокси: HTTP " + res.status));
+    return j;
+  }
+  // Прямой запрос (работает, когда страница на http://localhost).
   const h = Object.assign({ "Content-Type":"application/json", "X-ZONT-Client": headers.client_email }, headers);
   if (auth) h["Authorization"] = "Basic " + btoa(auth.login + ":" + auth.password);
   if (headers.token) h["X-ZONT-Token"] = headers.token;
@@ -208,8 +242,7 @@ async function zontFetch(path, {auth, headers, body}) {
   } catch (e) {
     throw new Error(
       "Не удалось связаться с ZONT API (Failed to fetch). " +
-      "Проверьте интернет/прокси и что файл открыт ИМЕННО по http://localhost (не file://, не 127.0.0.1 — ZONT отдаёт CORS только для http://localhost), " +
-      "или нажмите «Запустить локальный сервер в браузере»."
+      "Страница не на http://localhost — укажите сервер-прокси (python app.py) в поле «Сервер-прокси»."
     );
   }
   if (!res.ok) {
